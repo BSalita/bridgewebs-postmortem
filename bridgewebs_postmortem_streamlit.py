@@ -69,7 +69,7 @@ for _p in _resolved_libs:
         sys.path.insert(0, _s)
 
 import streamlitlib
-from mlBridge.mlBridgePostmortemLib import PostmortemBase, sidebar_report_buttons, when_connection_free
+from mlBridge.mlBridgePostmortemLib import PostmortemBase, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
 from mlBridge.mlBridgeAugmentLib import (
     AllAugmentations,
 )
@@ -556,6 +556,7 @@ def create_sidebar():
 
     if st.session_state.get('df') is not None and st.session_state.get('favorites'):
         sidebar_report_buttons(get_db_connection(), REPORT_BUTTONS)
+        sidebar_ai_auctions_link('bridgewebs')
 
     # Other Morty websites
     st.sidebar.markdown("---")
