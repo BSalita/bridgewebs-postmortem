@@ -6,6 +6,8 @@ import os
 from datetime import datetime, timezone
 from typing import Optional
 
+import duckdb
+
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
@@ -28,6 +30,8 @@ def _run(callable_, /, *args, **kwargs):
         return callable_(*args, **kwargs)
     except (FileNotFoundError, KeyError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except duckdb.Error as exc:     # audit 2026-12-03 P7: was a bare HTTP 500
+        raise HTTPException(status_code=422, detail=f"SQL error: {exc}") from exc
 
 
 @app.get("/health")
