@@ -18,7 +18,7 @@ import pathlib
 import polars as pl
 import duckdb
 import json
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from datetime import datetime, timezone
 import sys
 import time
@@ -217,6 +217,29 @@ def section_selection_on_change():
             st.text("Please try selecting a different section.")
 
 
+SOLVED_EVENTS_MAX = 50     # an event's solved deals take about 1 MB
+
+
+@st.cache_resource(show_spinner=False)
+def solved_events():
+    """The solved deals of the latest events, shared by all visitors: solving takes most of the time a game needs to open."""
+    return OrderedDict()
+
+
+def analyze_boards(df, sample_count, progress):
+    """Add all analysis columns to df. Deals that an earlier visitor's game had solved are not solved again."""
+    solved = solved_events()
+    # The sample count belongs to the key: deals solved with 10 samples would answer a question for 20 as well.
+    key = (sample_count, frozenset(df.select('PBN', 'Dealer', 'Vul').iter_rows()))
+    augmenter = AllAugmentations(df, solved.get(key), sd_productions=sample_count, progress=progress, lock_func=perform_hand_augmentations_queue)
+    df, solved_deals = augmenter.perform_all_augmentations()
+    solved.pop(key, None)       # an event that is asked for again counts as the latest
+    solved[key] = solved_deals
+    while len(solved) > SOLVED_EVENTS_MAX:
+        solved.popitem(last=False)
+    return df
+
+
 def player_selection_on_change():
     #try:
         selected_player = st.session_state.get('selected_player_key')
@@ -242,8 +265,7 @@ def player_selection_on_change():
                 path_url = pathlib.Path(url)
                 df = merge_parsed_and_pbn_dfs(path_url, boards, parser_dfs)
                 
-                augmenter = AllAugmentations(df, None, sd_productions=st.session_state.single_dummy_sample_count, progress=st.progress(0), lock_func=perform_hand_augmentations_queue)
-                df, _ = augmenter.perform_all_augmentations()
+                df = analyze_boards(df, st.session_state.single_dummy_sample_count, st.progress(0))
                     
                 assert df.select(pl.col(pl.Object)).is_empty(), f"Found Object columns: {[col for col, dtype in df.schema.items() if dtype == pl.Object]}"
                 
