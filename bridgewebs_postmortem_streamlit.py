@@ -21,6 +21,7 @@ import json
 from collections import defaultdict
 from datetime import datetime, timezone
 import sys
+import time
 import os
 import platform
 from dotenv import load_dotenv
@@ -69,6 +70,7 @@ for _p in _resolved_libs:
         sys.path.insert(0, _s)
 
 import streamlitlib
+from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit
 from mlBridge.mlBridgePostmortemLib import PostmortemBase, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
 from mlBridge.mlBridgeAugmentLib import (
     AllAugmentations,
@@ -78,7 +80,8 @@ from mlBridge.mlBridgeBWLib import BridgeWebResultsParser, read_pbn_file_from_ur
 
 # Visitors type SQL on this page, so it works on the session's own tables only: DuckDB opens no file, no other
 # database and no extension, and SQL can't change the settings back.
-SESSION_DUCKDB_CONFIG = {'enable_external_access': 'false', 'lock_configuration': 'true'}
+SESSION_DUCKDB_CONFIG = {'enable_external_access': 'false', 'lock_configuration': 'true',
+                         'memory_limit': DEFAULT_SQL_MEMORY_LIMIT}
 
 
 def get_db_connection():
@@ -768,6 +771,11 @@ class PBNResultsCalculator(PostmortemBase):
     def get_session_duckdb_connection(self):
         """This page's connection. PostmortemBase opens the session's connection through this method, before the page does."""
         return get_db_connection()
+
+    def chat_input_on_submit(self):
+        """The visitor's SQL, stopped after the statistics apps' time limit."""
+        with sql_time_limit(self.get_session_duckdb_connection(), time.monotonic()):
+            super().chat_input_on_submit()
 
     def initialize_session_state(self):
         """Initialize app-specific session state."""
