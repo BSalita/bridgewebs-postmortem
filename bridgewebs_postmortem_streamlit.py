@@ -70,7 +70,7 @@ for _p in _resolved_libs:
         sys.path.insert(0, _s)
 
 import streamlitlib
-from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit
+from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
 from mlBridge.mlBridgePostmortemLib import PostmortemBase, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
 from mlBridge.mlBridgeAugmentLib import (
     AllAugmentations,
@@ -79,9 +79,12 @@ from mlBridge.mlBridgeBWLib import BridgeWebResultsParser, read_pbn_file_from_ur
 
 
 # Visitors type SQL on this page, so it works on the session's own tables only: DuckDB opens no file, no other
-# database and no extension, and SQL can't change the settings back.
-SESSION_DUCKDB_CONFIG = {'enable_external_access': 'false', 'lock_configuration': 'true',
-                         'memory_limit': DEFAULT_SQL_MEMORY_LIMIT}
+# database and no extension, and SQL can't change the settings back. Locked after connect, not in its config: that
+# would leave the file ':memory:' in the app's folder open to SQL, as a temporary folder would be ('': none).
+def open_session_duckdb():
+    con = duckdb.connect(config={'memory_limit': DEFAULT_SQL_MEMORY_LIMIT, 'temp_directory': ''})
+    lock_down_duckdb(con)
+    return con
 
 
 def get_db_connection():
@@ -95,7 +98,7 @@ def get_db_connection():
     """
     if 'db_connection' not in st.session_state:
         # Create a new connection for this session
-        st.session_state.db_connection = duckdb.connect(config=SESSION_DUCKDB_CONFIG)
+        st.session_state.db_connection = open_session_duckdb()
         print(f"Created new database connection for session")
     return st.session_state.db_connection
 
