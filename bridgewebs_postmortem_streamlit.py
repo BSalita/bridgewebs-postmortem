@@ -75,7 +75,7 @@ from mlBridge.mlBridgePostmortemLib import PostmortemBase, close_game_table, ope
 from mlBridge.mlBridgeAugmentLib import (
     AllAugmentations,
 )
-from mlBridge.mlBridgeBWLib import BridgeWebResultsParser, read_pbn_file_from_url, merge_parsed_and_pbn_dfs
+from mlBridge.mlBridgeBWLib import BridgeWebResultsParser, boards_left_out, read_pbn_file_from_url, merge_parsed_and_pbn_dfs
 
 
 # Visitors type SQL on this page, so it works on the session's own tables only: DuckDB opens no file, no other
@@ -933,6 +933,10 @@ class PBNResultsCalculator(PostmortemBase):
             </script>
         """, unsafe_allow_html=True)
         
+        left_out = boards_left_out(st.session_state.df, st.session_state.pair_direction, st.session_state.pair_id)
+        if left_out:
+            st.info(f"No result at your table on board {', '.join(map(str, left_out))}: an average was given there. "
+                    "It counts in your percentage, but it is not in the tables below.")
         self.write_standard_report()
 
     def ask_sql_query(self):
