@@ -71,7 +71,7 @@ for _p in _resolved_libs:
 
 import streamlitlib
 from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
-from mlBridge.mlBridgePostmortemLib import PostmortemBase, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
+from mlBridge.mlBridgePostmortemLib import PostmortemBase, close_game_table, open_game_table, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
 from mlBridge.mlBridgeAugmentLib import (
     AllAugmentations,
 )
@@ -198,6 +198,7 @@ def section_selection_on_change():
             del st.session_state.selected_player_key
         st.session_state.df = None
         st.session_state.df_unfiltered = None
+        close_game_table()
         
         # Clear report-related session state to prevent auto-rendering
         st.session_state.session_id = None
@@ -223,7 +224,8 @@ def player_selection_on_change():
             return
 
         # --- DEFERRED HEAVY PROCESSING ---
-        if 'df_unfiltered' not in st.session_state or st.session_state.df_unfiltered is None:
+        another_player = st.session_state.get('df_unfiltered') is not None      # of the event that is open
+        if not another_player:
             with st.spinner('Downloading and processing deal data... This may take a moment.'):
                 url = st.session_state.game_results_url
                 parser_dfs = st.session_state.parser_dfs
@@ -249,10 +251,6 @@ def player_selection_on_change():
                 st.session_state.session_id = parser_dfs[2]['results_session'].item()
                 st.session_state.group_id = parser_dfs[2]['club'].item()
                 save_augmented_df_to_cache(df, st.session_state.group_id, st.session_state.session_id)
-                
-                # Register DataFrame with DuckDB
-                con = get_db_connection()
-                when_connection_free(lambda: con.register(st.session_state.con_register_name, df))
 
         # --- END OF DEFERRED PROCESSING ---
         
@@ -301,9 +299,7 @@ def player_selection_on_change():
         
         st.session_state.df = df_filtered
         st.session_state.button_title = 'Summarize' # a new game or player opens on the full postmortem
-        # Re-register the filtered dataframe for querying
-        con = get_db_connection()
-        when_connection_free(lambda: con.register(st.session_state.con_register_name, st.session_state.df))
+        open_game_table(st.session_state.df, open_session_duckdb, same_deals=another_player)
 
         # Set ScorePercent based on pair direction
         score_col = f"ScorePercent_{st.session_state.pair_direction}"
@@ -355,6 +351,7 @@ def change_game_state():
     try:
         with st.spinner(f'Preparing Bridge Game Postmortem Report...'):
             reset_game_data() # wipe out all game state data
+            close_game_table()
 
             url = st.session_state.create_sidebar_text_input_url_key.strip()
             url = html.unescape(url)

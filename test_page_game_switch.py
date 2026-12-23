@@ -1,0 +1,104 @@
+"""The page answers from the event and player that are open, never from the ones before."""
+import unittest
+from unittest.mock import MagicMock, patch
+
+import polars as pl
+
+import bridgewebs_postmortem_streamlit as page
+import test_page_sql_own_tables as sql_checks
+
+
+class SessionState(dict):
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+    def __setattr__(self, name, value):
+        self[name] = value
+
+
+def event(name, boards):
+    """An event's tables (what the results page gives) and its analyzed rows."""
+    rows = pl.DataFrame({
+        'Board': [board for board in boards for _ in range(2)], 'PairId_NS': ['1', '2'] * len(boards),
+        'PBN': [f'N:{board}' for board in boards for _ in range(2)], 'Dealer': ['N'] * 2 * len(boards), 'Vul': ['None'] * 2 * len(boards),
+        'PairId_EW': ['11', '12'] * len(boards), 'Contract': ['3NN'] * 2 * len(boards), 'Declarer_Direction': ['N'] * 2 * len(boards),
+    })
+    pairs = lambda direction, numbers: pl.DataFrame({
+        'pair_number': numbers, 'players': [f'{direction}{n} A & {direction}{n} B' for n in numbers], 'direction': [direction] * 2})
+    info = pl.DataFrame({'results_session': [name], 'club': ['testclub']})
+    return {'': {'north_south_results': pairs('North/South', ['1', '2']), 'east_west_results': pairs('East/West', ['11', '12']),
+                 'tournament_info': info, 'msec': '1'}}, rows
+
+
+class GameSwitchTests(unittest.TestCase):
+    def setUp(self):
+        self.state = SessionState(single_dummy_sample_count=10, show_sql_query=False, main_section_container=MagicMock(),
+                                  con_register_name='self')
+        self.events = {'https://example.test/1': event('20260101_1', [1, 2]), 'https://example.test/2': event('20260102_1', [7])}
+        for patcher in (
+            patch.object(page.st, 'session_state', self.state),
+            patch.object(page, 'read_configs'), patch.object(page, 'save_augmented_df_to_cache'),
+            patch.object(page.streamlitlib, 'ShowDataFrameTable'),
+            patch.object(page, 'read_pbn_file_from_url', lambda url, msec: ''),
+            patch.object(page, 'BridgeWebResultsParser', lambda url: MagicMock(get_all_results=lambda: self.events[url][0])),
+            patch.object(page, 'merge_parsed_and_pbn_dfs', lambda url, boards, results: self.events[self.state.game_results_url][1]),
+            patch.object(page, 'AllAugmentations', lambda df, solved, **settings: MagicMock(
+                perform_all_augmentations=lambda: (df, df.select('Board')))),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def open(self, url):
+        self.state.create_sidebar_text_input_url_key = url
+        page.change_game_state()
+
+    def pick(self, player):
+        self.state.selected_player_key = player
+        page.player_selection_on_change()
+
+    def rows(self):
+        """Read once as a report table and once as the visitor's SQL."""
+        app = object.__new__(page.PBNResultsCalculator)
+        sql = 'SELECT Board, PairId_NS FROM self WHERE Boards_I_Played ORDER BY Board'
+        answers = [app.ShowDataFrameTable(None, 'report', query=sql).rows(), page.ShowDataFrameTable(None, 'sql', query=sql).rows()]
+        self.assertEqual(answers[0], answers[1])
+        return answers[0]
+
+    def test_each_event_and_player_shows_its_own_rows(self):
+        self.open('https://example.test/1')
+        self.pick('North/South1 A')
+        self.assertEqual(self.rows(), [(1, '1'), (2, '1')])
+        self.pick('North/South2 A')
+        self.assertEqual(self.rows(), [(1, '2'), (2, '2')])
+        self.open('https://example.test/2')
+        self.pick('North/South1 A')
+        self.assertEqual(self.rows(), [(7, '1')])
+
+    def test_the_event_before_is_gone_until_a_player_is_picked(self):
+        self.open('https://example.test/1')
+        self.pick('North/South1 A')
+        self.open('https://example.test/2')
+        with patch.object(page.st, 'info') as waiting:
+            self.assertIsNone(object.__new__(page.PBNResultsCalculator).ShowDataFrameTable(None, 'report', query='SELECT Board FROM self'))
+        waiting.assert_called_once()
+
+    def test_the_connection_is_locked_after_every_switch(self):
+        def locked():
+            connection = self.state.db_connection
+            sql_checks.PageSqlTests('test_connection_opened_by_the_page_class').check(lambda: connection)
+
+        self.open('https://example.test/1')
+        self.pick('North/South1 A')
+        locked()
+        self.pick('North/South2 A')
+        locked()
+        self.open('https://example.test/2')
+        self.pick('North/South1 A')
+        locked()
+
+
+if __name__ == '__main__':
+    unittest.main()
