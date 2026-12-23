@@ -187,20 +187,38 @@ def player_names(df: pl.DataFrame) -> List[str]:
     return sorted(names)
 
 
+def find_player(names: List[str], requested_name: str) -> str:
+    """The one of names that is asked for: the whole name first, then whole words of it ("Kelly"), then a part of a
+    word, then the nearest spelling. ValueError when nobody is near, or when several players match equally well."""
+    wanted = _normalize_text(requested_name)
+    words = set(wanted.split())
+    normal = {name: _normalize_text(name) for name in names}
+    for matches in (
+        [name for name in names if wanted and normal[name] == wanted][:1],
+        [name for name in names if words and words <= set(normal[name].split())],
+        [name for name in names if wanted and wanted in normal[name]],
+    ):
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            raise ValueError(f"Several players match {requested_name!r}: {matches}. Say which one.")
+    scores = {name: _fuzzy_score(name, requested_name) for name in names}
+    best = max(scores.values(), default=0.0)
+    nearest = [name for name in names if scores[name] == best]
+    if best < 0.72:
+        raise ValueError(
+            f"No player name fuzzy match for {requested_name!r}; available: {names}"
+        )
+    if len(nearest) > 1:
+        raise ValueError(f"Several players match {requested_name!r}: {nearest}. Say which one.")
+    return nearest[0]
+
+
 def personalize(df: pl.DataFrame, player_name: str) -> Tuple[pl.DataFrame, Dict[str, Any]]:
     """Add the player-centric flag columns exactly as filter_dataframe in the
     app does, resolving the player name with typo-tolerant matching."""
     requested_name = str(player_name).strip()
-    names = player_names(df)
-    ranked = sorted(
-        ((_fuzzy_score(name, requested_name), name) for name in names),
-        reverse=True,
-    )
-    if not ranked or ranked[0][0] < 0.72:
-        raise ValueError(
-            f"No player name fuzzy match for {requested_name!r}; available: {names}"
-        )
-    name = ranked[0][1]
+    name = find_player(player_names(df), requested_name)
     for player_direction, partner_direction, pair_direction, opponent_pair_direction in _SEAT_TUPLES:
         col = f"Player_Name_{player_direction}"
         if col not in df.columns:
