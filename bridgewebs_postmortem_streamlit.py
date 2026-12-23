@@ -71,7 +71,7 @@ for _p in _resolved_libs:
 
 import streamlitlib
 from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
-from mlBridge.mlBridgePostmortemLib import PostmortemBase, close_game_table, open_game_table, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
+from mlBridge.mlBridgePostmortemLib import VISITOR_SQL_KEY, PostmortemBase, close_game_table, open_game_table, show_visitor_answer, sidebar_ai_auctions_link, sidebar_report_buttons, when_connection_free
 from mlBridge.mlBridgeAugmentLib import (
     AllAugmentations,
 )
@@ -798,6 +798,12 @@ class PBNResultsCalculator(PostmortemBase):
         """The visitor's SQL, stopped after the statistics apps' time limit."""
         with sql_time_limit(self.get_session_duckdb_connection(), time.monotonic()):
             super().chat_input_on_submit()
+
+    def ShowDataFrameTable(self, df, key, query='SELECT * FROM self', **settings):
+        """A report's table, or the answer to the visitor's SQL, which is read up to a limit."""
+        if key.startswith(VISITOR_SQL_KEY):
+            return show_visitor_answer(self.get_session_duckdb_connection(), query, key)
+        return super().ShowDataFrameTable(df, key, query=query, **settings)
 
     def initialize_session_state(self):
         """Initialize app-specific session state."""
