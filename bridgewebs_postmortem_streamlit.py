@@ -24,6 +24,7 @@ import sys
 import time
 import os
 import platform
+import types
 from dotenv import load_dotenv
 import html
 
@@ -270,9 +271,8 @@ def player_selection_on_change():
                 assert df.select(pl.col(pl.Object)).is_empty(), f"Found Object columns: {[col for col, dtype in df.schema.items() if dtype == pl.Object]}"
                 
                 st.session_state.df_unfiltered = df
-                st.session_state.session_id = parser_dfs[2]['results_session'].item()
                 st.session_state.group_id = parser_dfs[2]['club'].item()
-                save_augmented_df_to_cache(df, st.session_state.group_id, st.session_state.session_id)
+                save_augmented_df_to_cache(df, st.session_state.group_id, parser_dfs[2]['results_session'].item())
 
         # --- END OF DEFERRED PROCESSING ---
         
@@ -289,39 +289,43 @@ def player_selection_on_change():
 
         pair_row = pair_row_df.row(0, named=True)
 
-        st.session_state.player_name = selected_player
-        st.session_state.player_id = selected_player
+        # Collected here and shown only when the player's table is open: a click in between stops this run.
+        game = types.SimpleNamespace()
+        game.player_name = selected_player
+        game.player_id = selected_player
         
         players_list = [p.strip() for p in pair_row['players'].split('&')]
         partner_index = 1 - players_list.index(selected_player)
-        st.session_state.partner_name = players_list[partner_index]
-        st.session_state.partner_id = st.session_state.partner_name
+        game.partner_name = players_list[partner_index]
+        game.partner_id = game.partner_name
 
-        st.session_state.pair_direction = 'NS' if pair_row['direction'].startswith('N') else 'EW'
-        st.session_state.pair_id = pair_row['pair_number']
+        game.pair_direction = 'NS' if pair_row['direction'].startswith('N') else 'EW'
+        game.pair_id = pair_row['pair_number']
 
         if players_list.index(selected_player) == 0:
-            st.session_state.player_direction = st.session_state.pair_direction[0]
-            st.session_state.partner_direction = st.session_state.pair_direction[1]
+            game.player_direction = game.pair_direction[0]
+            game.partner_direction = game.pair_direction[1]
         else:
-            st.session_state.player_direction = st.session_state.pair_direction[1]
-            st.session_state.partner_direction = st.session_state.pair_direction[0]
+            game.player_direction = game.pair_direction[1]
+            game.partner_direction = game.pair_direction[0]
 
-        st.session_state.opponent_pair_direction = 'EW' if st.session_state.pair_direction == 'NS' else 'NS'
+        game.opponent_pair_direction = 'EW' if game.pair_direction == 'NS' else 'NS'
 
         df_filtered = filter_dataframe(
             st.session_state.df_unfiltered,
-            st.session_state.pair_direction,
-            st.session_state.pair_id,
-            st.session_state.player_direction,
-            st.session_state.player_id,
-            st.session_state.partner_direction,
-            st.session_state.partner_id
+            game.pair_direction,
+            game.pair_id,
+            game.player_direction,
+            game.player_id,
+            game.partner_direction,
+            game.partner_id
         )
         
+        open_game_table(df_filtered, open_session_duckdb, same_deals=another_player)
         st.session_state.df = df_filtered
         st.session_state.button_title = 'Summarize' # a new game or player opens on the full postmortem
-        open_game_table(st.session_state.df, open_session_duckdb, same_deals=another_player)
+        for name, value in vars(game).items():
+            st.session_state[name] = value
 
         # Set ScorePercent based on pair direction
         score_col = f"ScorePercent_{st.session_state.pair_direction}"
@@ -331,6 +335,7 @@ def player_selection_on_change():
             st.session_state.ScorePercent = None
 
         read_configs()
+        st.session_state.session_id = st.session_state.parser_dfs[2]['results_session'].item()     # last: the page shows a report once this is set
         
     # except Exception as e:
     #     with st.session_state.main_section_container.container():
@@ -545,7 +550,7 @@ def create_sidebar():
     elif query and len(player_options) == 1:
         only_player = player_options[0]
         already = (
-            st.session_state.get("selected_player_key") == only_player
+            st.session_state.get("player_name") == only_player
             and st.session_state.get("session_id") is not None
         )
         if not already:

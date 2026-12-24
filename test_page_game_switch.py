@@ -85,6 +85,23 @@ class GameSwitchTests(unittest.TestCase):
             self.assertIsNone(object.__new__(page.PBNResultsCalculator).ShowDataFrameTable(None, 'report', query='SELECT Board FROM self'))
         waiting.assert_called_once()
 
+    def test_a_choice_that_is_stopped_shows_the_player_before(self):
+        """A click ends the run that is making the table."""
+        self.open('https://example.test/1')
+        self.pick('North/South1 A')
+        with patch.object(page, 'open_game_table', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.pick('North/South2 A')
+        self.assertEqual(self.rows(), [(1, '1'), (2, '1')])
+        self.assertEqual((self.state.player_name, self.state.pair_id), ('North/South1 A', '1'))
+
+    def test_the_first_choice_that_is_stopped_opens_nothing(self):
+        self.open('https://example.test/1')
+        with patch.object(page, 'open_game_table', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.pick('North/South1 A')
+        self.assertIsNone(self.state.get('session_id'))
+        self.pick('North/South1 A')
+        self.assertEqual(self.rows(), [(1, '1'), (2, '1')])
+
     def test_the_connection_is_locked_after_every_switch(self):
         def locked():
             connection = self.state.db_connection
