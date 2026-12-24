@@ -102,6 +102,27 @@ class GameSwitchTests(unittest.TestCase):
         self.pick('North/South1 A')
         self.assertEqual(self.rows(), [(1, '1'), (2, '1')])
 
+    def next_run(self, name):
+        """The sidebar of the next run, with name in the box, finishes what a click had stopped."""
+        self.state.app_datetime = ''
+        with (patch.object(page.st, 'sidebar') as sidebar, patch.object(page.st, 'number_input', return_value=10),
+              patch.object(page.streamlitlib, 'render_memory_sidebar_caption'),
+              patch.object(page.streamlitlib, 'filter_name_list', lambda names, query: [one for one in names if query in one])):
+            sidebar.text_input.return_value = name
+            page.create_sidebar()
+
+    def test_the_next_run_finishes_a_choice_that_was_stopped(self):
+        self.open('https://example.test/1')
+        for name, player, pair in (('South1 A', 'North/South1 A', '1'), ('South', 'North/South2 A', '2')):       # one match, several matches
+            with self.subTest(name=name):
+                with patch.object(page, 'open_game_table', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    self.pick(player)
+                self.next_run(name)
+                self.assertEqual((self.rows(), self.state.player_name), ([(1, pair), (2, pair)], player))
+        with patch.object(page, 'open_game_table') as again:
+            self.next_run('South')
+        again.assert_not_called()
+
     def test_the_connection_is_locked_after_every_switch(self):
         def locked():
             connection = self.state.db_connection

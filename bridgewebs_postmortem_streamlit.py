@@ -560,6 +560,8 @@ def create_sidebar():
     elif query and len(player_options) > 1:
         if st.session_state.get("selected_player_key") not in player_options:
             st.session_state.selected_player_key = None
+        elif st.session_state.get("player_name") != st.session_state.selected_player_key or st.session_state.get("session_id") is None:
+            player_selection_on_change()        # a click ended the run that was changing the player
         st.sidebar.selectbox(
             f"Matching players ({len(player_options)})",
             options=player_options,
