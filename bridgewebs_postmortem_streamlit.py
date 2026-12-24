@@ -517,6 +517,9 @@ def create_sidebar():
         width: 50px;
         }"""
     st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+    # The progress bar of a game goes here. This place is there at every click, also when no game is prepared: otherwise
+    # the report would move up at the next click, and the browser would build all its tables again.
+    progress_place = st.container()
     st.sidebar.button('Go', on_click=change_game_state, key='create_sidebar_go_button_key', help='Load PBN data from URL.')
     if st.session_state.get('event_loading'):
         change_game_state()     # a click ended the run that was reading the event
@@ -565,19 +568,20 @@ def create_sidebar():
         )
         if not already:
             st.session_state.selected_player_key = only_player
-            player_selection_on_change()
+            with progress_place:
+                player_selection_on_change()
         st.sidebar.caption(f"Matched {only_player}. Generating report.")
     elif query and len(player_options) > 1:
         if st.session_state.get("selected_player_key") not in player_options:
             st.session_state.selected_player_key = None
         elif st.session_state.get("player_name") != st.session_state.selected_player_key or st.session_state.get("session_id") is None:
-            player_selection_on_change()        # a click ended the run that was changing the player
+            with progress_place:
+                player_selection_on_change()        # chosen in the box below, now or in a run that a click ended
         st.sidebar.selectbox(
             f"Matching players ({len(player_options)})",
             options=player_options,
             index=None,
             key='selected_player_key',
-            on_change=player_selection_on_change,
             placeholder="Select the player",
         )
 
