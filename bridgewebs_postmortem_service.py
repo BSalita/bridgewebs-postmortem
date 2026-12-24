@@ -14,11 +14,13 @@ Env:
   BRIDGEWEBS_POSTMORTEM_CACHE_DIR  cache directory (default ./cache next to this file)
 """
 
+import json
 import os
 import pathlib
 import re
 import sys
 import threading
+import time
 import unicodedata
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
@@ -31,7 +33,13 @@ for _apps in (_APP_DIR, _APP_DIR.parent, _APP_DIR.parent.parent):     # mlBridge
         if str(_apps) not in sys.path:
             sys.path.append(str(_apps))
         break
-from mlBridge.mlBridgeApiCommon import run_duckdb_sql
+from mlBridge.mlBridgeApiCommon import (
+    _connect as sql_connect,
+    _time_limit as sql_time_limit,
+    assert_readonly_sql,
+    lock_down_duckdb,
+    run_duckdb_sql,
+)
 
 CACHE_DIR = pathlib.Path(os.environ.get("BRIDGEWEBS_POSTMORTEM_CACHE_DIR", str(_APP_DIR / "cache")))
 
@@ -43,6 +51,9 @@ _READS_SELF = re.compile(r'\bfrom\s+"?' + re.escape(CON_REGISTER_NAME) + r'"?(?!
 
 DEFAULT_SQL_ROW_LIMIT = 500
 MAX_SQL_ROW_LIMIT = 2000
+# One batch: a full report has 37 statements and about 220,000 characters of answers.
+MAX_BATCH_STATEMENTS = 100
+MAX_BATCH_CHARS = 20_000_000
 MAX_SCHEMA_COLUMNS = 1000
 
 # df-{club}-{session}.parquet; both tokens are sanitized dash-free by the app.
@@ -297,16 +308,16 @@ def process_sql_macros(sql: str, meta: Dict[str, Any]) -> str:
     return sql
 
 
-def run_sql(df: pl.DataFrame, sql: str, meta: Dict[str, Any], limit: Optional[int] = None) -> Dict[str, Any]:
-    """Run DuckDB SQL against the postmortem dataframe registered as 'self'."""
-    limit = max(1, min(limit or DEFAULT_SQL_ROW_LIMIT, MAX_SQL_ROW_LIMIT))
+def _prepare_sql(sql: str, meta: Dict[str, Any]) -> str:
     sql = process_sql_macros(sql.strip().rstrip(";"), meta)
     # Same convenience as the app's ShowDataFrameTable: allow DuckDB's
     # FROM-first syntax by prepending the table when it is not referenced.
     if not _READS_SELF.search(sql):
         sql = f"FROM {CON_REGISTER_NAME} " + sql
-    # One SELECT that reads only this dataframe, with the statistics apps' limits on time, memory and rows.
-    result = run_duckdb_sql(sql, lambda con: con.register(CON_REGISTER_NAME, df), limit=limit)
+    return sql
+
+
+def _sql_payload(result: pl.DataFrame, sql: str, limit: int) -> Dict[str, Any]:
     truncated = result.height > limit
     result = result.head(limit)
     return {
@@ -316,6 +327,53 @@ def run_sql(df: pl.DataFrame, sql: str, meta: Dict[str, Any], limit: Optional[in
         "row_count": result.height,
         "truncated": truncated,
     }
+
+
+def run_sql(df: pl.DataFrame, sql: str, meta: Dict[str, Any], limit: Optional[int] = None) -> Dict[str, Any]:
+    """Run DuckDB SQL against the postmortem dataframe registered as 'self'."""
+    limit = max(1, min(limit or DEFAULT_SQL_ROW_LIMIT, MAX_SQL_ROW_LIMIT))
+    sql = _prepare_sql(sql, meta)
+    # One SELECT that reads only this dataframe, with the statistics apps' limits on time, memory and rows.
+    result = run_duckdb_sql(sql, lambda con: con.register(CON_REGISTER_NAME, df), limit=limit)
+    return _sql_payload(result, sql, limit)
+
+
+def run_sql_batch(
+    df: pl.DataFrame, statements: List[str], meta: Dict[str, Any], limit: Optional[int] = None
+) -> List[Dict[str, Any]]:
+    """Run several statements on one copy of the dataframe, in order; the report jobs send all of theirs at once.
+
+    A failing statement returns {"sql", "error"} in its slot and the rest still run. All together get the time
+    limit of one statement on the other route, and nothing more runs after MAX_BATCH_CHARS of answers. Each statement on the
+    registered frame looks at all of its about 6,800 columns first (about 1 s); on a table that is done once.
+    """
+    limit = max(1, min(limit or DEFAULT_SQL_ROW_LIMIT, MAX_SQL_ROW_LIMIT))
+    results: List[Dict[str, Any]] = []
+    began, chars = time.monotonic(), 0
+    con = sql_connect()
+    try:
+        with sql_time_limit(con, began):
+            con.register("_frame", df)
+            con.execute(f"CREATE TABLE {CON_REGISTER_NAME} AS SELECT * FROM _frame")
+            con.unregister("_frame")
+        lock_down_duckdb(con)
+        for raw in statements:
+            started = time.monotonic()
+            sql = _prepare_sql(raw, meta)
+            try:
+                if chars > MAX_BATCH_CHARS:
+                    raise ValueError("The answers of this batch are too large; ask for fewer rows or columns")
+                assert_readonly_sql(sql)
+                with sql_time_limit(con, began):
+                    payload = _sql_payload(con.sql(sql).limit(limit + 1).pl(), sql, limit)
+                chars += len(json.dumps(payload["rows"], allow_nan=False, default=str))    # NaN would cost the whole answer
+            except Exception as exc:
+                payload = {"sql": sql, "error": str(exc)}
+            payload["elapsed_s"] = round(time.monotonic() - started, 3)
+            results.append(payload)
+    finally:
+        con.close()
+    return results
 
 
 def board_results(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
-from typing import Optional
+from typing import List, Optional
 
 import duckdb
 
@@ -20,6 +20,14 @@ app = FastAPI(title="BridgeWebs Postmortem API", version="1.0.0")
 class SqlRequest(BaseModel):
     player_name: str
     sql: str
+    club: Optional[str] = None
+    session_id: Optional[str] = None
+    limit: int = 500
+
+
+class SqlBatchRequest(BaseModel):
+    player_name: str
+    statements: List[str]
     club: Optional[str] = None
     session_id: Optional[str] = None
     limit: int = 500
@@ -96,6 +104,19 @@ def sql(request: SqlRequest) -> dict:
     result = _run(service.run_sql, frame, request.sql, meta, limit=request.limit)
     result["meta"] = meta
     return result
+
+
+@app.post("/bridgewebs/sql-batch")
+def sql_batch(request: SqlBatchRequest) -> dict:
+    """Several statements on one loaded session: results[i] answers statements[i]; a failing
+    statement carries "error" in its slot and the rest still run. Used by the MCP report jobs."""
+    if not request.statements:
+        raise HTTPException(status_code=422, detail="statements is empty")
+    if len(request.statements) > service.MAX_BATCH_STATEMENTS:
+        raise HTTPException(status_code=422, detail=f"at most {service.MAX_BATCH_STATEMENTS} statements in one batch")
+    frame, meta = _run(service.load_postmortem, request.player_name, request.club, request.session_id)
+    results = _run(service.run_sql_batch, frame, request.statements, meta, limit=request.limit)
+    return {"results": results, "meta": meta}
 
 
 @app.get("/bridgewebs/schema")
