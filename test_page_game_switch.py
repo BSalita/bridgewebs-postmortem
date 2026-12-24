@@ -123,6 +123,18 @@ class GameSwitchTests(unittest.TestCase):
             self.next_run('South')
         again.assert_not_called()
 
+    def test_the_next_run_reads_an_event_whose_reading_was_stopped(self):
+        self.open('https://example.test/1')
+        self.pick('North/South1 A')
+        with patch.object(page, 'BridgeWebResultsParser', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.open('https://example.test/2')
+        self.next_run('South1 A')
+        self.assertEqual((self.rows(), self.state.session_id), ([(7, '1')], '20260102_1'))
+        with patch.object(page, 'BridgeWebResultsParser', side_effect=ValueError('x')) as parser:       # not asked again with every click
+            self.open('https://example.test/1')
+            self.next_run('South1 A')
+        parser.assert_called_once()
+
     def test_the_connection_is_locked_after_every_switch(self):
         def locked():
             connection = self.state.db_connection

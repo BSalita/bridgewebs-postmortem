@@ -369,6 +369,13 @@ def save_augmented_df_to_cache(df, club, session_id):
 
 
 def change_game_state():
+    """Read the event whose address is in the box. When a click ends this run, the next run reads it again."""
+    st.session_state.event_loading = True
+    read_event()
+    st.session_state.event_loading = False
+
+
+def read_event():
 
     st.session_state.main_section_container.empty()
 
@@ -399,6 +406,7 @@ def change_game_state():
                 with st.session_state.main_section_container.container():
                     st.error(f"Could not parse any results from the URL: {url}")
                     st.error(f"Please try a different URL. FYI, I only like to discuss mitchell movements.")
+                    st.session_state.event_loading = False
                     st.stop()
                 return
 
@@ -510,6 +518,8 @@ def create_sidebar():
         }"""
     st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
     st.sidebar.button('Go', on_click=change_game_state, key='create_sidebar_go_button_key', help='Load PBN data from URL.')
+    if st.session_state.get('event_loading'):
+        change_game_state()     # a click ended the run that was reading the event
 
     # Let user select a section if there are multiple
     if 'section_names' in st.session_state and st.session_state.section_names:
